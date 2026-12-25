@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GppGood
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.PhonelinkLock
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
@@ -81,6 +82,7 @@ import com.growhaz.verify.armor.ArmorStore
 import com.growhaz.verify.armor.ArmorVpnService
 import com.growhaz.verify.armor.LinkGuardEngine
 import com.growhaz.verify.armor.LinkScanResult
+import com.growhaz.verify.armor.RemoteAccessAuditor
 import com.growhaz.verify.ui.theme.GhAmber
 import com.growhaz.verify.ui.theme.GhAmberBg
 import com.growhaz.verify.ui.theme.GhBody
@@ -128,6 +130,9 @@ fun ArmorScreen(
     val blockedCount by ArmorStore.blockedCount.collectAsState()
     val appSummary by ArmorStore.appAudit.collectAsState()
     val linkHistory by ArmorStore.linkHistory.collectAsState()
+    val remoteReport by ArmorStore.remoteReport.collectAsState()
+    val remoteAlerts by ArmorStore.remoteAlerts.collectAsState()
+    val blockRemoteRelays by ArmorStore.blockRemoteRelays.collectAsState()
 
     val displayedLinkResult = activeLinkResult ?: linkHistory.firstOrNull()
 
@@ -147,9 +152,31 @@ fun ArmorScreen(
 
     var manualDomain by remember { mutableStateOf("") }
     var appBusy by remember { mutableStateOf(false) }
+    var remoteBusy by remember { mutableStateOf(false) }
     var expandedApps by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingRefreshPkg by remember { mutableStateOf<String?>(null) }
     var refreshedBanner by remember { mutableStateOf<String?>(null) }
+
+    // Auto-run remote trace once when user opens the Remote tab for the first time
+    LaunchedEffect(subTab) {
+        if (subTab == 3 && remoteReport == null && !remoteBusy) {
+            remoteBusy = true
+            val rep = RemoteAccessAuditor.runAudit(context)
+            ArmorStore.saveRemoteReport(rep)
+            remoteBusy = false
+        }
+    }
+
+    val remoteSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        scope.launch {
+            remoteBusy = true
+            val rep = RemoteAccessAuditor.runAudit(context)
+            ArmorStore.saveRemoteReport(rep)
+            remoteBusy = false
+        }
+    }
 
     // Auto-recheck single app when returning from Android App Settings after toggling permissions OFF
     val appSettingsLauncher = rememberLauncherForActivityResult(
@@ -206,12 +233,13 @@ fun ArmorScreen(
             color = GhMuted,
         )
 
-        // 3-pill sub-navigation
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        // 4-pill sub-navigation
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             listOf(
-                0 to ("Guard & Traffic" to Icons.Outlined.Shield),
-                1 to ("Link Check" to Icons.Outlined.Link),
-                2 to ("App Scan" to Icons.Outlined.Apps),
+                0 to ("Guard" to Icons.Outlined.Shield),
+                1 to ("Links" to Icons.Outlined.Link),
+                2 to ("Apps" to Icons.Outlined.Apps),
+                3 to ("Remote" to Icons.Outlined.PhonelinkLock),
             ).forEach { (idx, pair) ->
                 val (label, icon) = pair
                 val active = subTab == idx
@@ -223,10 +251,10 @@ fun ArmorScreen(
                     ),
                     border = if (active) null else BorderStroke(1.dp, GhBorder),
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     modifier = Modifier.weight(1f).height(42.dp),
                 ) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(13.dp))
                     Text(" $label", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
@@ -1039,6 +1067,304 @@ fun ArmorScreen(
                                         Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(14.dp))
                                         Text(" Uninstall", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ─── SUB-TAB 3: REMOTE ACCESS & MESSAGE-SPY TRACE ───
+        if (subTab == 3) {
+            Button(
+                onClick = {
+                    remoteBusy = true
+                    scope.launch {
+                        val rep = RemoteAccessAuditor.runAudit(context)
+                        ArmorStore.saveRemoteReport(rep)
+                        remoteBusy = false
+                    }
+                },
+                enabled = !remoteBusy,
+                colors = ButtonDefaults.buttonColors(containerColor = GhPink),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+            ) {
+                if (remoteBusy) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.PhonelinkLock, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Text(
+                    if (remoteReport == null) "  Run Remote Access & Spy Trace" else "  Re-run Remote Trace",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                )
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, GhBorder),
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Auto-Block Remote Control Relays", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GhNavy)
+                        Text(
+                            "Automatically blocks AnyDesk, TeamViewer, RustDesk, Ngrok & reverse-tunnel relay servers when DNS Guard is active.",
+                            fontSize = 11.sp,
+                            color = GhMuted,
+                        )
+                    }
+                    Switch(
+                        checked = blockRemoteRelays,
+                        onCheckedChange = { ArmorStore.setBlockRemoteRelays(it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = GhPink),
+                    )
+                }
+            }
+
+            remoteReport?.let { rep ->
+                val statusColor = when (rep.overallStatus) {
+                    "CRITICAL" -> GhRed
+                    "WARNING" -> GhAmber
+                    else -> GhEmerald
+                }
+                val statusBg = when (rep.overallStatus) {
+                    "CRITICAL" -> GhRedBg
+                    "WARNING" -> GhAmberBg
+                    else -> GhEmeraldBg
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = statusBg,
+                    border = BorderStroke(1.5.dp, statusColor),
+                ) {
+                    Row(
+                        Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (rep.overallStatus == "CLEAR") Icons.Outlined.GppGood else Icons.Outlined.WarningAmber,
+                            contentDescription = null,
+                            tint = statusColor,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = when (rep.overallStatus) {
+                                    "CRITICAL" -> "REMOTE ACCESS OR SPY RISK FOUND"
+                                    "WARNING" -> "REVIEW RECOMMENDED"
+                                    else -> "NO REMOTE CONTROL DETECTED"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Black,
+                                color = statusColor,
+                            )
+                            Text(
+                                text = "Saved trace · Last checked ${dateFmt.format(Date(rep.scannedAtMs))}",
+                                fontSize = 11.sp,
+                                color = GhBody,
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ArmorStat("Critical", "${rep.criticalCount}", GhRed, Modifier.weight(1f))
+                    ArmorStat("High", "${rep.highCount}", GhAmber, Modifier.weight(1f))
+                    ArmorStat("Relay Hits", "${remoteAlerts.size}", GhNavy, Modifier.weight(1f))
+                }
+            }
+
+            // Live DNS traces to remote-control relay servers
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "Traced Remote-Control Servers (${remoteAlerts.size})",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = GhNavy,
+                    modifier = Modifier.weight(1f),
+                )
+                if (remoteAlerts.isNotEmpty()) {
+                    IconButton(onClick = { ArmorStore.clearRemoteAlerts() }) {
+                        Icon(Icons.Outlined.DeleteSweep, contentDescription = "Clear remote alerts", tint = GhMuted)
+                    }
+                }
+            }
+
+            if (remoteAlerts.isEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = GhEmeraldBg,
+                    border = BorderStroke(1.dp, GhEmerald.copy(alpha = 0.4f)),
+                ) {
+                    Text(
+                        "No remote-control relay servers (AnyDesk, TeamViewer, RustDesk, Ngrok, Reverse Tunnels) detected in DNS Guard logs.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF065F46),
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            } else {
+                remoteAlerts.take(25).forEach { ev ->
+                    val isBlockedNow = remember(ev.domain, blockedDomains, allowedDomains, blockRemoteRelays) {
+                        ArmorStore.isDomainCurrentlyBlocked(ev.domain)
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = GhRedBg,
+                        border = BorderStroke(1.dp, GhRed.copy(alpha = 0.5f)),
+                    ) {
+                        Row(
+                            Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    ev.domain,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = GhNavy,
+                                )
+                                Text(
+                                    "${timeFmt.format(Date(ev.timestampMs))} · ${ev.reason}",
+                                    fontSize = 10.sp,
+                                    color = GhRed,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (isBlockedNow) ArmorStore.allowDomain(ev.domain) else ArmorStore.blockDomain(ev.domain)
+                                },
+                                border = BorderStroke(1.dp, if (isBlockedNow) GhEmerald else GhRed),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color.White,
+                                    contentColor = if (isBlockedNow) GhEmerald else GhRed,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(if (isBlockedNow) "Allow" else "Cut / Block", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Findings list
+            remoteReport?.let { rep ->
+                if (rep.findings.isNotEmpty()) {
+                    Text(
+                        "Detected Remote Access & Message Risks (${rep.findings.size})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GhNavy,
+                    )
+                    rep.findings.forEach { f ->
+                        val fColor = when (f.severity) {
+                            "CRITICAL" -> GhRed
+                            "HIGH" -> GhAmber
+                            else -> GhNavy
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(13.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.5.dp, fColor.copy(alpha = 0.55f)),
+                        ) {
+                            Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TinyPill(f.severity, fColor, fColor.copy(alpha = 0.14f))
+                                    Text(
+                                        f.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GhNavy,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                Text(f.detail, fontSize = 12.sp, color = GhBody)
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = GhSoftIce,
+                                ) {
+                                    Text(
+                                        "Trace: ${f.traceTarget}",
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = GhNavy,
+                                        modifier = Modifier.padding(8.dp),
+                                    )
+                                }
+                                val btnLabel = when (f.actionType) {
+                                    "ACCESSIBILITY" -> "Open Accessibility"
+                                    "NOTIFICATIONS" -> "Revoke Access"
+                                    "ADMIN" -> "Security / Admins"
+                                    "DEV_OPTIONS" -> "Developer Options"
+                                    "CAST" -> "Cast / Displays"
+                                    "UNINSTALL" -> "Uninstall"
+                                    else -> "Fix Permissions"
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val intent = when (f.actionType) {
+                                            "ACCESSIBILITY" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                            "NOTIFICATIONS" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                            "ADMIN" -> Intent(Settings.ACTION_SECURITY_SETTINGS)
+                                            "DEV_OPTIONS" -> Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                                            "CAST" -> Intent(Settings.ACTION_CAST_SETTINGS)
+                                            "UNINSTALL" -> if (!f.packageName.isNullOrBlank()) {
+                                                Intent(Intent.ACTION_DELETE).setData(Uri.parse("package:${f.packageName}"))
+                                            } else Intent(Settings.ACTION_SETTINGS)
+                                            else -> if (!f.packageName.isNullOrBlank()) {
+                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${f.packageName}"))
+                                            } else Intent(Settings.ACTION_SETTINGS)
+                                        }
+                                        runCatching { remoteSettingsLauncher.launch(intent) }
+                                            .onFailure {
+                                                runCatching { remoteSettingsLauncher.launch(Intent(Settings.ACTION_SETTINGS)) }
+                                            }
+                                    },
+                                    border = BorderStroke(1.dp, fColor.copy(alpha = 0.65f)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = fColor),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(btnLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (rep.passedChecks.isNotEmpty()) {
+                    Text(
+                        "Passed Security Checks (${rep.passedChecks.size})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GhNavy,
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, GhBorder),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rep.passedChecks.forEach { chk ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = GhEmerald, modifier = Modifier.size(16.dp))
+                                    Text(chk, fontSize = 12.sp, color = GhBody)
                                 }
                             }
                         }

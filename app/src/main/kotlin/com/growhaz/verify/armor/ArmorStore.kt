@@ -28,6 +28,9 @@ object ArmorStore {
     private const val KEY_ALLOWED = "custom_allowed_domains"
     private const val KEY_BLOCK_TRACKERS = "block_trackers"
     private const val KEY_PROTECT_ESSENTIAL = "protect_essential_services"
+    private const val KEY_BLOCK_REMOTE_RELAYS = "block_remote_relays"
+    private const val KEY_REMOTE_REPORT = "saved_remote_report_json"
+    private const val KEY_REMOTE_ALERTS = "saved_remote_alerts_json"
     private const val KEY_APP_AUDIT = "saved_app_audit_json"
     private const val KEY_LINK_HISTORY = "saved_link_history_json"
     private const val KEY_TRAFFIC_LOGS = "saved_traffic_logs_json"
@@ -36,6 +39,7 @@ object ArmorStore {
     private const val MAX_LOGS = 150
     private const val MAX_PERSISTED_LOGS = 80
     private const val MAX_LINK_HISTORY = 20
+    private const val MAX_REMOTE_ALERTS = 40
 
     private val idGen = AtomicLong(1L)
     private var prefs: SharedPreferences? = null
@@ -48,6 +52,15 @@ object ArmorStore {
 
     private val _protectEssential = MutableStateFlow(true)
     val protectEssential: StateFlow<Boolean> = _protectEssential.asStateFlow()
+
+    private val _blockRemoteRelays = MutableStateFlow(false)
+    val blockRemoteRelays: StateFlow<Boolean> = _blockRemoteRelays.asStateFlow()
+
+    private val _remoteReport = MutableStateFlow<RemoteAccessReport?>(null)
+    val remoteReport: StateFlow<RemoteAccessReport?> = _remoteReport.asStateFlow()
+
+    private val _remoteAlerts = MutableStateFlow<List<DnsTrafficEvent>>(emptyList())
+    val remoteAlerts: StateFlow<List<DnsTrafficEvent>> = _remoteAlerts.asStateFlow()
 
     private val _blockedDomains = MutableStateFlow<Set<String>>(emptySet())
     val blockedDomains: StateFlow<Set<String>> = _blockedDomains.asStateFlow()
@@ -85,6 +98,30 @@ object ArmorStore {
         "sbi", "hdfc", "icici", "paytm", "phonepe", "gpay", "upi", "bank",
         "aadhaar", "uidai", "pan", "kyc", "otp", "apk", "download", "wallet",
         "crypto", "login", "verify", "secure", "update",
+    )
+
+    private val REMOTE_RELAY_SIGNATURES = listOf(
+        "anydesk.com" to "AnyDesk Remote Control Relay",
+        "teamviewer.com" to "TeamViewer Remote Control Relay",
+        "rustdesk.com" to "RustDesk Remote Control Relay",
+        "airdroid.com" to "AirDroid Remote Access Relay",
+        "splashtop.com" to "Splashtop Remote Desktop Relay",
+        "zohoassist.com" to "Zoho Assist Remote Relay",
+        "screenconnect.com" to "ScreenConnect Remote Relay",
+        "logmein.com" to "LogMeIn Remote Access Relay",
+        "realvnc.com" to "RealVNC Remote Relay",
+        "supremocontrol.com" to "Supremo Remote Relay",
+        "todesk.com" to "ToDesk Remote Control Relay",
+        "aweray.com" to "AweSun Remote Control Relay",
+        "ngrok.io" to "Ngrok Reverse Tunnel (Potential Remote Shell)",
+        "ngrok-free.app" to "Ngrok Reverse Tunnel (Potential Remote Shell)",
+        "trycloudflare.com" to "Cloudflare Quick Tunnel (Potential Remote Access)",
+        "serveo.net" to "Serveo SSH Reverse Tunnel",
+        "localtunnel.me" to "LocalTunnel Reverse Proxy",
+        "tailscale.com" to "Tailscale Remote Mesh VPN",
+        "zerotier.com" to "ZeroTier Remote Virtual Network",
+        "duckdns.org" to "DuckDNS Dynamic Host (Common RAT C2)",
+        "no-ip.org" to "No-IP Dynamic Host (Common RAT C2)",
     )
 
     private val ESSENTIAL_SAFE_DOMAINS = setOf(
@@ -166,6 +203,7 @@ object ArmorStore {
         prefs = p
         _blockTrackers.value = p.getBoolean(KEY_BLOCK_TRACKERS, true)
         _protectEssential.value = p.getBoolean(KEY_PROTECT_ESSENTIAL, true)
+        _blockRemoteRelays.value = p.getBoolean(KEY_BLOCK_REMOTE_RELAYS, false)
         _blockedDomains.value = p.getStringSet(KEY_BLOCKED, emptySet())
             ?.map { normalizeDomain(it) }
             ?.filter { it.isNotBlank() }
@@ -182,6 +220,8 @@ object ArmorStore {
         restoreTrafficLogs(p.getString(KEY_TRAFFIC_LOGS, null))
         restoreAppAudit(p.getString(KEY_APP_AUDIT, null))
         restoreLinkHistory(p.getString(KEY_LINK_HISTORY, null))
+        restoreRemoteReport(p.getString(KEY_REMOTE_REPORT, null))
+        restoreRemoteAlerts(p.getString(KEY_REMOTE_ALERTS, null))
     }
 
     fun setVpnRunning(running: Boolean) {
@@ -196,6 +236,27 @@ object ArmorStore {
     fun setProtectEssential(enabled: Boolean) {
         _protectEssential.value = enabled
         prefs?.edit()?.putBoolean(KEY_PROTECT_ESSENTIAL, enabled)?.apply()
+    }
+
+    fun setBlockRemoteRelays(enabled: Boolean) {
+        _blockRemoteRelays.value = enabled
+        prefs?.edit()?.putBoolean(KEY_BLOCK_REMOTE_RELAYS, enabled)?.apply()
+    }
+
+    fun matchRemoteRelay(rawDomain: String): String? {
+        val domain = normalizeDomain(rawDomain)
+        if (domain.isBlank()) return null
+        return REMOTE_RELAY_SIGNATURES.firstOrNull { (suffix, _) -> domainMatches(domain, suffix) }?.second
+    }
+
+    fun saveRemoteReport(report: RemoteAccessReport) {
+        _remoteReport.value = report
+        prefs?.edit()?.putString(KEY_REMOTE_REPORT, encodeRemoteReport(report).toString())?.apply()
+    }
+
+    fun clearRemoteAlerts() {
+        _remoteAlerts.value = emptyList()
+        prefs?.edit()?.putString(KEY_REMOTE_ALERTS, "[]")?.apply()
     }
 
     fun normalizeDomain(input: String): String =
@@ -230,7 +291,13 @@ object ArmorStore {
             } else ev
         }
         _trafficLogs.value = updatedLogs
+        _remoteAlerts.value = _remoteAlerts.value.map { ev ->
+            if (domainMatches(ev.domain, clean)) {
+                ev.copy(blocked = true, category = "Custom Block", reason = "Blocked by your custom rule")
+            } else ev
+        }
         persistTrafficLogs()
+        persistRemoteAlerts()
     }
 
     fun allowDomain(domain: String) {
@@ -253,7 +320,13 @@ object ArmorStore {
             } else ev
         }
         _trafficLogs.value = updatedLogs
+        _remoteAlerts.value = _remoteAlerts.value.map { ev ->
+            if (domainMatches(ev.domain, clean)) {
+                ev.copy(blocked = false, category = "User Allowed", reason = "Allowed by your override rule")
+            } else ev
+        }
         persistTrafficLogs()
+        persistRemoteAlerts()
     }
 
     fun removeRule(domain: String) {
@@ -352,6 +425,26 @@ object ArmorStore {
             )
         }
 
+        // 3b) Remote Access / Reverse-Tunnel relay tracing (alerts always; blocks when toggle ON)
+        val relayName = matchRemoteRelay(domain)
+        if (relayName != null) {
+            return if (_blockRemoteRelays.value) {
+                DomainDecision(
+                    blocked = true,
+                    category = "Remote Access Relay",
+                    reason = "Blocked $relayName (auto-block enabled)",
+                    dataTransferred = "Remote screen control, live input commands & device session tunnel to $domain",
+                )
+            } else {
+                DomainDecision(
+                    blocked = false,
+                    category = "Remote Access Trace",
+                    reason = "Traced active connection to $relayName — tap Block to cut access",
+                    dataTransferred = "Remote screen control, live input commands & device session tunnel to $domain",
+                )
+            }
+        }
+
         // 4) Built-in phishing / malware patterns
         if (PHISHING_KEYWORDS.any { it in domain }) {
             return DomainDecision(
@@ -432,6 +525,10 @@ object ArmorStore {
         if (blocked) _blockedCount.value += 1
         _trafficLogs.value = (listOf(event) + _trafficLogs.value).take(MAX_LOGS)
         persistTrafficLogs()
+        if (matchRemoteRelay(clean) != null) {
+            _remoteAlerts.value = (listOf(event) + _remoteAlerts.value).take(MAX_REMOTE_ALERTS)
+            persistRemoteAlerts()
+        }
     }
 
     fun saveAppAudit(summary: AppAuditSummary) {
@@ -684,6 +781,114 @@ object ArmorStore {
                 )
             }
             _linkHistory.value = list
+        }
+    }
+
+    private fun encodeRemoteReport(report: RemoteAccessReport): JSONObject {
+        val findingsArr = JSONArray()
+        report.findings.forEach { f ->
+            findingsArr.put(
+                JSONObject()
+                    .put("id", f.id)
+                    .put("severity", f.severity)
+                    .put("vector", f.vector)
+                    .put("title", f.title)
+                    .put("detail", f.detail)
+                    .put("traceTarget", f.traceTarget)
+                    .put("packageName", f.packageName ?: "")
+                    .put("actionType", f.actionType)
+            )
+        }
+        val passedArr = JSONArray().apply { report.passedChecks.forEach { put(it) } }
+        return JSONObject()
+            .put("overallStatus", report.overallStatus)
+            .put("criticalCount", report.criticalCount)
+            .put("highCount", report.highCount)
+            .put("mediumCount", report.mediumCount)
+            .put("findings", findingsArr)
+            .put("passedChecks", passedArr)
+            .put("scannedAtMs", report.scannedAtMs)
+    }
+
+    private fun restoreRemoteReport(raw: String?) {
+        if (raw.isNullOrBlank()) return
+        runCatching {
+            val root = JSONObject(raw)
+            val findings = mutableListOf<RemoteAccessFinding>()
+            root.optJSONArray("findings")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val o = a.getJSONObject(i)
+                    val pkg = o.optString("packageName").ifBlank { null }
+                    findings.add(
+                        RemoteAccessFinding(
+                            id = o.optString("id"),
+                            severity = o.optString("severity", "MEDIUM"),
+                            vector = o.optString("vector"),
+                            title = o.optString("title"),
+                            detail = o.optString("detail"),
+                            traceTarget = o.optString("traceTarget"),
+                            packageName = pkg,
+                            actionType = o.optString("actionType", "APP_SETTINGS"),
+                        )
+                    )
+                }
+            }
+            val passed = mutableListOf<String>()
+            root.optJSONArray("passedChecks")?.let { a ->
+                for (i in 0 until a.length()) passed.add(a.getString(i))
+            }
+            _remoteReport.value = RemoteAccessReport(
+                overallStatus = root.optString("overallStatus", "CLEAR"),
+                criticalCount = root.optInt("criticalCount", 0),
+                highCount = root.optInt("highCount", 0),
+                mediumCount = root.optInt("mediumCount", 0),
+                findings = findings,
+                passedChecks = passed,
+                scannedAtMs = root.optLong("scannedAtMs", System.currentTimeMillis()),
+            )
+        }
+    }
+
+    private fun persistRemoteAlerts() {
+        val arr = JSONArray()
+        _remoteAlerts.value.take(MAX_REMOTE_ALERTS).forEach { ev ->
+            arr.put(
+                JSONObject()
+                    .put("id", ev.id)
+                    .put("domain", ev.domain)
+                    .put("timestampMs", ev.timestampMs)
+                    .put("blocked", ev.blocked)
+                    .put("category", ev.category)
+                    .put("reason", ev.reason)
+                    .put("queryType", ev.queryType)
+                    .put("dataTransferred", ev.dataTransferred)
+            )
+        }
+        prefs?.edit()?.putString(KEY_REMOTE_ALERTS, arr.toString())?.apply()
+    }
+
+    private fun restoreRemoteAlerts(raw: String?) {
+        if (raw.isNullOrBlank()) return
+        runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<DnsTrafficEvent>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val dom = o.optString("domain")
+                list.add(
+                    DnsTrafficEvent(
+                        id = o.optLong("id", (i + 1).toLong()),
+                        domain = dom,
+                        timestampMs = o.optLong("timestampMs", 0L),
+                        blocked = o.optBoolean("blocked", false),
+                        category = o.optString("category", "Remote Access Trace"),
+                        reason = o.optString("reason", ""),
+                        queryType = o.optString("queryType", "A"),
+                        dataTransferred = o.optString("dataTransferred", describeDataTransferred(dom)),
+                    )
+                )
+            }
+            _remoteAlerts.value = list
         }
     }
 }

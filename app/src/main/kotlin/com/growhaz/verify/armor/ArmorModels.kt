@@ -61,3 +61,25 @@ data class AppAuditSummary(
     val apps: List<AppRiskInfo>,
     val scannedAtMs: Long = System.currentTimeMillis(),
 )
+
+data class RemoteAccessFinding(
+    val id: String,
+    val severity: String, // CRITICAL | HIGH | MEDIUM
+    val vector: String,   // SCREEN_MIRROR | ACCESSIBILITY | NOTIFICATION_SPY | DEVICE_ADMIN | REMOTE_APP | SMS_FORWARDER | ADB_DEBUG | PROXY | KEYBOARD
+    val title: String,
+    val detail: String,
+    val traceTarget: String,
+    val packageName: String?,
+    val actionType: String, // ACCESSIBILITY | NOTIFICATIONS | ADMIN | DEV_OPTIONS | APP_SETTINGS | UNINSTALL | CAST
+)
+
+data class RemoteAccessReport(
+    val overallStatus: String, // CLEAR | WARNING | CRITICAL
+    val criticalCount: Int,
+    val highCount: Int,
+    val mediumCount: Int,
+    val findings: List<RemoteAccessFinding>,
+    val passedChecks: List<String>,
+    val scannedAtMs: Long = System.currentTimeMillis(),
+)
+

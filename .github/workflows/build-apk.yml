@@ -3,7 +3,11 @@ name: Build Android APK
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -31,3 +35,19 @@ jobs:
         with:
           name: growhaz-verify-armor-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ASSET_NAME="growhaz-verify-armor-${TAG}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "${ASSET_NAME}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSET_NAME}" --clobber
+          else
+            gh release create "${TAG}" "${ASSET_NAME}" \
+              --title "GrowHaz Verify & Mobile Armor ${TAG}" \
+              --notes "Automated cloud build for ${TAG}. Includes GrowHaz website Home & Profile views with native bottom nav bar, Mobile Armor (DNS Guard, Link Check, App Scan with data-transfer details, Remote Access & Message-Spy Trace, OTP/Google verification protection), and DB-first document verification."
+          fi

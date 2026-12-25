@@ -1,6 +1,7 @@
 package com.growhaz.verify.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mail
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,11 +34,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.growhaz.verify.R
 import com.growhaz.verify.data.AuthSession
 import com.growhaz.verify.data.SupabaseService
 import com.growhaz.verify.ui.theme.GhBorder
@@ -83,19 +85,11 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .background(GhSoftIce, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.VerifiedUser,
-                        contentDescription = null,
-                        tint = GhPink,
-                        modifier = Modifier.size(34.dp),
-                    )
-                }
+                Image(
+                    painter = painterResource(id = R.drawable.growhaz_logo),
+                    contentDescription = "GrowHaz Logo",
+                    modifier = Modifier.size(68.dp),
+                )
 
                 Text(
                     text = "GROWHAZ VERIFY",
@@ -105,7 +99,7 @@ fun AuthScreen(
                     letterSpacing = 1.sp,
                 )
                 Text(
-                    text = "Database-first document verification with on-device ML Kit OCR, self-hosted OCR & word-hash matching.",
+                    text = "Database-first document verification & Mobile Armor device protection.",
                     fontSize = 13.sp,
                     color = GhMuted,
                     textAlign = TextAlign.Center,

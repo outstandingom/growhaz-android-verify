@@ -12,11 +12,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,16 +33,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GppGood
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -69,7 +77,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.growhaz.verify.armor.AppArmorScanner
-import com.growhaz.verify.armor.AppAuditSummary
 import com.growhaz.verify.armor.ArmorStore
 import com.growhaz.verify.armor.ArmorVpnService
 import com.growhaz.verify.armor.LinkGuardEngine
@@ -106,9 +113,22 @@ fun ArmorScreen(
     }
 
     var subTab by remember { mutableIntStateOf(if (!sharedLinkInput.isNullOrBlank()) 1 else 0) }
+    var trafficFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Blocked, 2=Allowed
     var linkUrl by remember { mutableStateOf("") }
     var linkBusy by remember { mutableStateOf(false) }
-    var linkResult by remember { mutableStateOf<LinkScanResult?>(null) }
+    var activeLinkResult by remember { mutableStateOf<LinkScanResult?>(null) }
+
+    val vpnRunning by ArmorStore.vpnRunning.collectAsState()
+    val blockTrackers by ArmorStore.blockTrackers.collectAsState()
+    val blockedDomains by ArmorStore.blockedDomains.collectAsState()
+    val allowedDomains by ArmorStore.allowedDomains.collectAsState()
+    val trafficLogs by ArmorStore.trafficLogs.collectAsState()
+    val totalQueries by ArmorStore.totalQueries.collectAsState()
+    val blockedCount by ArmorStore.blockedCount.collectAsState()
+    val appSummary by ArmorStore.appAudit.collectAsState()
+    val linkHistory by ArmorStore.linkHistory.collectAsState()
+
+    val displayedLinkResult = activeLinkResult ?: linkHistory.firstOrNull()
 
     LaunchedEffect(sharedLinkInput) {
         if (!sharedLinkInput.isNullOrBlank()) {
@@ -117,21 +137,35 @@ fun ArmorScreen(
             linkUrl = extracted
             onSharedLinkConsumed()
             linkBusy = true
-            linkResult = LinkGuardEngine.analyzeLink(extracted)
+            val res = LinkGuardEngine.analyzeLink(extracted)
+            ArmorStore.recordLinkScan(res)
+            activeLinkResult = res
             linkBusy = false
         }
     }
 
-    val vpnRunning by ArmorStore.vpnRunning.collectAsState()
-    val blockTrackers by ArmorStore.blockTrackers.collectAsState()
-    val blockedDomains by ArmorStore.blockedDomains.collectAsState()
-    val trafficLogs by ArmorStore.trafficLogs.collectAsState()
-    val totalQueries by ArmorStore.totalQueries.collectAsState()
-    val blockedCount by ArmorStore.blockedCount.collectAsState()
-
     var manualDomain by remember { mutableStateOf("") }
     var appBusy by remember { mutableStateOf(false) }
-    var appSummary by remember { mutableStateOf<AppAuditSummary?>(null) }
+    var expandedApps by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingRefreshPkg by remember { mutableStateOf<String?>(null) }
+    var refreshedBanner by remember { mutableStateOf<String?>(null) }
+
+    // Auto-recheck single app when returning from Android App Settings after toggling permissions OFF
+    val appSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val pkg = pendingRefreshPkg
+        pendingRefreshPkg = null
+        if (!pkg.isNullOrBlank()) {
+            scope.launch {
+                val updated = AppArmorScanner.scanSingleApp(context, pkg)
+                if (updated != null) {
+                    ArmorStore.updateSingleApp(updated)
+                    refreshedBanner = "Updated ${updated.appName}: ${updated.riskLevel} (score ${updated.riskScore})"
+                }
+            }
+        }
+    }
 
     val startVpnService = {
         val intent = Intent(context, ArmorVpnService::class.java).setAction(ArmorVpnService.ACTION_START)
@@ -154,6 +188,7 @@ fun ArmorScreen(
     }
 
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val dateFmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
 
     Column(
         modifier = Modifier
@@ -165,7 +200,7 @@ fun ArmorScreen(
     ) {
         Text("Mobile Armor", fontSize = 22.sp, fontWeight = FontWeight.Black, color = GhNavy)
         Text(
-            "Monitor where your phone's data goes, block suspicious domains & trackers, inspect links, and audit installed APKs.",
+            "See what data leaves your phone, why domains or apps are flagged, turn off risky permissions, and override block/allow rules anytime.",
             fontSize = 13.sp,
             color = GhMuted,
         )
@@ -187,6 +222,7 @@ fun ArmorScreen(
                     ),
                     border = if (active) null else BorderStroke(1.dp, GhBorder),
                     shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                     modifier = Modifier.weight(1f).height(42.dp),
                 ) {
                     Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -296,7 +332,7 @@ fun ArmorScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Block Ad & Telemetry Trackers", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GhNavy)
-                            Text("Automatically stops known spy/tracking SDK domains.", fontSize = 11.sp, color = GhMuted)
+                            Text("Stops known tracking SDKs. You can still allow any domain below.", fontSize = 11.sp, color = GhMuted)
                         }
                         Switch(
                             checked = blockTrackers,
@@ -316,7 +352,7 @@ fun ArmorScreen(
                         Button(
                             onClick = {
                                 if (manualDomain.isNotBlank()) {
-                                    ArmorStore.addBlockedDomain(manualDomain)
+                                    ArmorStore.blockDomain(manualDomain)
                                     manualDomain = ""
                                 }
                             },
@@ -327,10 +363,31 @@ fun ArmorScreen(
                             Icon(Icons.Outlined.Block, contentDescription = "Block", modifier = Modifier.size(18.dp))
                         }
                     }
+
+                    if (blockedDomains.isNotEmpty() || allowedDomains.isNotEmpty()) {
+                        HorizontalDivider(color = GhBorder)
+                        Text(
+                            "Active Custom Rules (${blockedDomains.size} blocked · ${allowedDomains.size} allowed)",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GhNavy,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            blockedDomains.sorted().forEach { dom ->
+                                RuleChip(domain = dom, isAllowed = false) { ArmorStore.removeRule(dom) }
+                            }
+                            allowedDomains.sorted().forEach { dom ->
+                                RuleChip(domain = dom, isAllowed = true) { ArmorStore.removeRule(dom) }
+                            }
+                        }
+                    }
                 }
             }
 
-            // Live outgoing data feed
+            // Live outgoing data feed + filter chips
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     "Live Outgoing Connections (${trafficLogs.size})",
@@ -344,7 +401,39 @@ fun ArmorScreen(
                 }
             }
 
-            if (trafficLogs.isEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(0 to "All", 1 to "Blocked", 2 to "Allowed").forEach { (idx, label) ->
+                    val active = trafficFilter == idx
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (active) GhNavy else Color.White,
+                        border = BorderStroke(1.dp, if (active) GhNavy else GhBorder),
+                        modifier = Modifier.clickable { trafficFilter = idx },
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (active) Color.White else GhNavy,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            // Reference rule sets so Compose recomposes immediately when user toggles Allow/Block
+            val filteredLogs = remember(trafficLogs, trafficFilter, blockedDomains, allowedDomains, blockTrackers) {
+                trafficLogs.filter { ev ->
+                    val blockedNow = ArmorStore.isDomainCurrentlyBlocked(ev.domain)
+                    when (trafficFilter) {
+                        1 -> blockedNow
+                        2 -> !blockedNow
+                        else -> true
+                    }
+                }.take(50)
+            }
+
+            if (filteredLogs.isEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -352,52 +441,89 @@ fun ArmorScreen(
                     border = BorderStroke(1.dp, GhBorder),
                 ) {
                     Text(
-                        if (vpnRunning) "Waiting for outgoing DNS requests from your apps..." else "Activate Mobile Armor above to see every domain your apps contact.",
+                        if (vpnRunning) "No matching outgoing DNS requests yet." else "Activate Mobile Armor above to see what servers your apps contact and what data is sent.",
                         fontSize = 12.sp,
                         color = GhMuted,
                         modifier = Modifier.padding(14.dp),
                     )
                 }
             } else {
-                trafficLogs.take(40).forEach { ev ->
-                    val isBlockedNow = ev.blocked || blockedDomains.any { ev.domain == it || ev.domain.endsWith(".$it") }
+                filteredLogs.forEach { ev ->
+                    val liveDecision = ArmorStore.evaluateDomain(ev.domain)
+                    val isBlockedNow = liveDecision.blocked
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        color = if (ev.blocked) GhRedBg else Color.White,
-                        border = BorderStroke(1.dp, if (ev.blocked) GhRed.copy(alpha = 0.4f) else GhBorder),
+                        color = if (isBlockedNow) GhRedBg else Color.White,
+                        border = BorderStroke(1.dp, if (isBlockedNow) GhRed.copy(alpha = 0.45f) else GhBorder),
                     ) {
-                        Row(
-                            Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    ev.domain,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = GhNavy,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "${timeFmt.format(Date(ev.timestampMs))} | ${ev.category} | ${ev.reason}",
-                                    fontSize = 10.sp,
-                                    color = if (ev.blocked) GhRed else GhMuted,
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { ArmorStore.toggleBlockDomain(ev.domain) },
-                                border = BorderStroke(1.dp, if (isBlockedNow) GhEmerald else GhRed),
-                                shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = if (isBlockedNow) GhEmerald else GhRed,
-                                ),
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(if (isBlockedNow) "Allow" else "Block", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        ev.domain,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = GhNavy,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            timeFmt.format(Date(ev.timestampMs)),
+                                            fontSize = 10.sp,
+                                            color = GhMuted,
+                                        )
+                                        TinyPill(ev.queryType, GhNavy, GhSoftIce)
+                                        TinyPill(
+                                            liveDecision.category,
+                                            if (isBlockedNow) GhRed else GhEmerald,
+                                            if (isBlockedNow) GhRed.copy(alpha = 0.12f) else GhEmeraldBg,
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isBlockedNow) {
+                                            ArmorStore.allowDomain(ev.domain)
+                                        } else {
+                                            ArmorStore.blockDomain(ev.domain)
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, if (isBlockedNow) GhEmerald else GhRed),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color.White,
+                                        contentColor = if (isBlockedNow) GhEmerald else GhRed,
+                                    ),
+                                ) {
+                                    Text(
+                                        if (isBlockedNow) "Allow" else "Block",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
+
+                            Text(
+                                text = "Data sent: ${ev.dataTransferred.ifBlank { liveDecision.dataTransferred }}",
+                                fontSize = 11.sp,
+                                color = GhBody,
+                            )
+                            Text(
+                                text = (if (isBlockedNow) "Why blocked: " else "Status: ") + liveDecision.reason,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isBlockedNow) GhRed else GhEmerald,
+                            )
                         }
                     }
                 }
@@ -415,7 +541,7 @@ fun ArmorScreen(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Inspect Any Link Before Opening", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GhNavy)
                     Text(
-                        "Checks for phishing domains, brand impersonation, hidden redirects, raw IP hosts, and suspicious direct APK downloads. You can also Share links from WhatsApp/SMS straight to GrowHaz Verify.",
+                        "Checks for phishing domains, brand impersonation, hidden redirects, raw IP hosts, and suspicious direct APK downloads. Share links from WhatsApp/SMS straight to GrowHaz Verify.",
                         fontSize = 12.sp,
                         color = GhMuted,
                     )
@@ -430,9 +556,11 @@ fun ArmorScreen(
                         onClick = {
                             if (linkUrl.isBlank()) return@Button
                             linkBusy = true
-                            linkResult = null
+                            activeLinkResult = null
                             scope.launch {
-                                linkResult = LinkGuardEngine.analyzeLink(linkUrl)
+                                val res = LinkGuardEngine.analyzeLink(linkUrl)
+                                ArmorStore.recordLinkScan(res)
+                                activeLinkResult = res
                                 linkBusy = false
                             }
                         },
@@ -451,7 +579,8 @@ fun ArmorScreen(
                 }
             }
 
-            linkResult?.let { res ->
+            displayedLinkResult?.let { res ->
+                val isBlockedNow = ArmorStore.isDomainCurrentlyBlocked(res.finalUrl)
                 val accent = when (res.verdict) {
                     "SAFE" -> GhEmerald
                     "SUSPICIOUS" -> GhAmber
@@ -503,30 +632,81 @@ fun ArmorScreen(
                             Text("• $f", fontSize = 12.sp, color = GhBody)
                         }
 
-                        if (res.verdict != "SAFE") {
+                        if (res.verdict != "SAFE" || isBlockedNow) {
                             OutlinedButton(
-                                onClick = { ArmorStore.addBlockedDomain(res.finalUrl) },
-                                border = BorderStroke(1.5.dp, GhRed),
+                                onClick = {
+                                    if (isBlockedNow) {
+                                        ArmorStore.allowDomain(res.finalUrl)
+                                    } else {
+                                        ArmorStore.blockDomain(res.finalUrl)
+                                    }
+                                },
+                                border = BorderStroke(1.5.dp, if (isBlockedNow) GhEmerald else GhRed),
                                 shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = GhRed),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color.White,
+                                    contentColor = if (isBlockedNow) GhEmerald else GhRed,
+                                ),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Icon(Icons.Outlined.Block, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("  Block This Domain in Mobile Armor", fontWeight = FontWeight.Bold)
+                                Icon(
+                                    imageVector = if (isBlockedNow) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    if (isBlockedNow) "  Allow This Domain in Mobile Armor" else "  Block This Domain in Mobile Armor",
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
+                        }
+                    }
+                }
+            }
+
+            if (linkHistory.size > 1) {
+                Text("Recent Link Scans (${linkHistory.size})", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GhNavy)
+                linkHistory.drop(1).take(10).forEach { item ->
+                    val badgeColor = when (item.verdict) {
+                        "SAFE" -> GhEmerald
+                        "SUSPICIOUS" -> GhAmber
+                        else -> GhRed
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { activeLinkResult = item },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, GhBorder),
+                    ) {
+                        Row(
+                            Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.finalUrl, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = GhNavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(dateFmt.format(Date(item.scannedAtMs)), fontSize = 10.sp, color = GhMuted)
+                            }
+                            TinyPill("${item.verdict} · ${item.riskScore}", badgeColor, badgeColor.copy(alpha = 0.14f))
                         }
                     }
                 }
             }
         }
 
-        // ─── SUB-TAB 2: ANTIVIRUS APP & PERMISSION RISK SCANNER ───
+        // ─── SUB-TAB 2: ANTIVIRUS APP, DATA EXPOSURE & PERMISSION AUDITOR ───
         if (subTab == 2) {
             Button(
                 onClick = {
                     appBusy = true
+                    refreshedBanner = null
                     scope.launch {
-                        appSummary = AppArmorScanner.scanInstalledApps(context)
+                        val summary = AppArmorScanner.scanInstalledApps(context)
+                        ArmorStore.saveAppAudit(summary)
+                        // Auto-expand top HIGH risk apps so user immediately sees WHY they're harmful
+                        expandedApps = summary.apps.filter { it.riskLevel == "HIGH" }.take(3).map { it.packageName }.toSet()
                         appBusy = false
                     }
                 },
@@ -540,10 +720,31 @@ fun ArmorScreen(
                 } else {
                     Icon(Icons.Outlined.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
-                Text("  Scan Installed Apps for Threats", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    if (appSummary == null) "  Scan Installed Apps for Threats" else "  Rescan Installed Apps",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                )
+            }
+
+            refreshedBanner?.let { msg ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = GhEmeraldBg,
+                    border = BorderStroke(1.dp, GhEmerald),
+                ) {
+                    Text(msg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF065F46), modifier = Modifier.padding(10.dp))
+                }
             }
 
             appSummary?.let { summary ->
+                Text(
+                    "Saved scan · Last scanned ${dateFmt.format(Date(summary.scannedAtMs))} (persists until you rescan)",
+                    fontSize = 11.sp,
+                    color = GhMuted,
+                )
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     ArmorStat("Scanned", "${summary.totalScanned}", GhNavy, Modifier.weight(1f))
                     ArmorStat("High Risk", "${summary.highRiskCount}", GhRed, Modifier.weight(1f))
@@ -551,60 +752,251 @@ fun ArmorScreen(
                 }
 
                 summary.apps.forEach { app ->
+                    val isExpanded = app.packageName in expandedApps
                     val badgeColor = when (app.riskLevel) {
                         "HIGH" -> GhRed
                         "MEDIUM" -> GhAmber
                         else -> GhEmerald
                     }
+                    val activePermCount = app.permissions.count { it.granted }
+                    val offPermCount = app.permissions.count { !it.granted }
+
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = Color.White,
-                        border = BorderStroke(1.dp, if (app.riskLevel == "HIGH") GhRed.copy(alpha = 0.5f) else GhBorder),
+                        border = BorderStroke(
+                            width = if (app.riskLevel == "HIGH") 1.5.dp else 1.dp,
+                            color = if (app.riskLevel == "HIGH") GhRed.copy(alpha = 0.55f) else GhBorder,
+                        ),
                     ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Header
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.clickable {
+                                    expandedApps = if (isExpanded) expandedApps - app.packageName else expandedApps + app.packageName
+                                },
+                            ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(app.appName, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GhNavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${app.packageName} · v${app.versionName}", fontSize = 10.sp, color = GhMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("Source: ${app.installSource}", fontSize = 10.sp, color = if (app.isSideloaded) GhRed else GhMuted)
+                                    Text(
+                                        app.appName,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GhNavy,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${app.packageName} · v${app.versionName}",
+                                        fontSize = 10.sp,
+                                        color = GhMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "Source: ${app.installSource}",
+                                        fontSize = 10.sp,
+                                        color = if (app.isSideloaded) GhRed else GhMuted,
+                                    )
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .background(badgeColor.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-                                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                                ) {
-                                    Text("${app.riskLevel} · ${app.riskScore}", color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(badgeColor.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    ) {
+                                        Text("${app.riskLevel} · ${app.riskScore}", color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                    }
+                                    Text(
+                                        "$activePermCount ON · $offPermCount OFF · ${app.trackers.size} SDK",
+                                        fontSize = 9.sp,
+                                        color = GhMuted,
+                                    )
                                 }
                             }
 
-                            if (app.riskTags.isNotEmpty()) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    app.riskTags.forEach { tag ->
-                                        Box(
-                                            modifier = Modifier
-                                                .background(GhSoftIce, RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                            // Why flagged summary box (always visible!)
+                            if (app.whyHarmfulSummary.isNotBlank()) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = when (app.riskLevel) {
+                                        "HIGH" -> GhRedBg
+                                        "MEDIUM" -> GhAmberBg
+                                        else -> GhEmeraldBg
+                                    },
+                                ) {
+                                    Text(
+                                        text = "Why flagged: ${app.whyHarmfulSummary}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = GhBody,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            }
+
+                            // Expand / collapse details trigger
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        expandedApps = if (isExpanded) expandedApps - app.packageName else expandedApps + app.packageName
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    if (isExpanded) "Hide Data Transfer & Fix Details" else "View Data Sent, Trackers & Fix Steps",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = GhPink,
+                                )
+                                Icon(
+                                    imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    contentDescription = null,
+                                    tint = GhPink,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+
+                            if (isExpanded) {
+                                HorizontalDivider(color = GhBorder)
+
+                                // Permissions & what data is sent to servers
+                                if (app.permissions.isNotEmpty()) {
+                                    Text(
+                                        "Permissions & Data Sent to Servers",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GhNavy,
+                                    )
+                                    app.permissions.forEach { perm ->
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (perm.granted) GhRedBg.copy(alpha = 0.7f) else GhEmeraldBg.copy(alpha = 0.65f),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (perm.granted) GhRed.copy(alpha = 0.35f) else GhEmerald.copy(alpha = 0.35f),
+                                            ),
                                         ) {
-                                            Text(tag, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = GhBody)
+                                            Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        perm.label,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = GhNavy,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    TinyPill(
+                                                        if (perm.granted) "ACTIVE — CAN SEND" else "TURNED OFF — SAFE",
+                                                        if (perm.granted) GhRed else GhEmerald,
+                                                        Color.White,
+                                                    )
+                                                }
+                                                Text(
+                                                    "Data sent: ${perm.dataSentToServers}",
+                                                    fontSize = 11.sp,
+                                                    color = GhBody,
+                                                )
+                                                Text(
+                                                    perm.whyRisky,
+                                                    fontSize = 10.sp,
+                                                    color = GhMuted,
+                                                )
+                                            }
                                         }
+                                    }
+                                }
+
+                                // Embedded tracker SDKs with 1-tap domain block/allow
+                                if (app.trackers.isNotEmpty()) {
+                                    Text(
+                                        "Embedded Tracker SDKs & External Servers (${app.trackers.size})",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GhNavy,
+                                    )
+                                    app.trackers.forEach { tracker ->
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = GhSoftIce,
+                                            border = BorderStroke(1.dp, GhBorder),
+                                        ) {
+                                            Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Icon(Icons.Outlined.Security, contentDescription = null, tint = GhNavy, modifier = Modifier.size(14.dp))
+                                                    Text(tracker.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GhNavy)
+                                                }
+                                                Text("Collects: ${tracker.dataCollected}", fontSize = 10.sp, color = GhBody)
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    tracker.serverDomains.forEach { dom ->
+                                                        // Depend on blockedDomains / allowedDomains / blockTrackers for instant toggle UI
+                                                        val isBlockedDom = remember(dom, blockedDomains, allowedDomains, blockTrackers) {
+                                                            ArmorStore.isDomainCurrentlyBlocked(dom)
+                                                        }
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = if (isBlockedDom) GhRedBg else Color.White,
+                                                            border = BorderStroke(1.dp, if (isBlockedDom) GhRed else GhEmerald),
+                                                            modifier = Modifier.clickable {
+                                                                if (isBlockedDom) ArmorStore.allowDomain(dom) else ArmorStore.blockDomain(dom)
+                                                            },
+                                                        ) {
+                                                            Text(
+                                                                text = "$dom · ${if (isBlockedDom) "Blocked (Tap to Allow)" else "Tap to Block"}",
+                                                                fontSize = 9.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (isBlockedDom) GhRed else GhEmerald,
+                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Concrete fix steps
+                                if (app.fixSteps.isNotEmpty()) {
+                                    Text(
+                                        "How to Fix Without Uninstalling",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GhNavy,
+                                    )
+                                    app.fixSteps.forEach { step ->
+                                        Text("• $step", fontSize = 11.sp, color = GhBody)
                                     }
                                 }
                             }
 
+                            // Action buttons
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 OutlinedButton(
                                     onClick = {
+                                        pendingRefreshPkg = app.packageName
                                         val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                                             data = Uri.parse("package:${app.packageName}")
                                         }
-                                        context.startActivity(i)
+                                        appSettingsLauncher.launch(i)
                                     },
-                                    border = BorderStroke(1.dp, GhNavy.copy(alpha = 0.35f)),
+                                    border = BorderStroke(1.dp, GhNavy.copy(alpha = 0.45f)),
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    Text("App Info", fontSize = 11.sp, color = GhNavy, fontWeight = FontWeight.Bold)
+                                    Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(14.dp), tint = GhNavy)
+                                    Text(" Fix Permissions", fontSize = 11.sp, color = GhNavy, fontWeight = FontWeight.Bold)
                                 }
                                 if (app.riskLevel != "SAFE") {
                                     OutlinedButton(
@@ -638,6 +1030,43 @@ private fun ArmorStat(label: String, value: String, color: Color, modifier: Modi
         Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label.uppercase(), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = GhMuted)
             Text(value, fontSize = 19.sp, fontWeight = FontWeight.Black, color = color)
+        }
+    }
+}
+
+@Composable
+private fun TinyPill(text: String, fg: Color, bg: Color) {
+    Box(
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(text, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+    }
+}
+
+@Composable
+private fun RuleChip(domain: String, isAllowed: Boolean, onRemove: () -> Unit) {
+    val fg = if (isAllowed) GhEmerald else GhRed
+    val bg = if (isAllowed) GhEmeraldBg else GhRedBg
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.45f)),
+        modifier = Modifier.clickable { onRemove() },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "${if (isAllowed) "ALLOW" else "BLOCK"} · $domain",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = fg,
+            )
+            Icon(Icons.Outlined.Close, contentDescription = "Remove rule", tint = fg, modifier = Modifier.size(12.dp))
         }
     }
 }

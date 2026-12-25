@@ -107,7 +107,7 @@ fun VerifyScreen(
         errorMsg = null
         scope.launch {
             runCatching {
-                statusText = "Extracting text (${if (settings.ocrMode == AppSettings.OCR_MODE_SELF_HOSTED && settings.ocrUrl.isNotBlank()) "Self-Hosted + ML Kit" else "On-Device ML Kit"})..."
+                statusText = "Extracting text & verifying document..."
                 val (bytes, ocr) = OcrEngine.extractFromUri(context, uri, name, mime, settings)
                 statusText = "Matching file hash, content hash & word hashes..."
                 outcome = supabase.verifyDocument(

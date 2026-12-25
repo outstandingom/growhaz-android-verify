@@ -124,14 +124,21 @@ class ArmorVpnService : VpnService() {
 
                 val reqPacket = buffer.copyOf(len)
                 val dnsQuery = reqPacket.copyOfRange(dnsOffset, dnsOffset + dnsLen)
-                val domain = parseDnsQuestionDomain(dnsQuery)
-                val (shouldBlock, category, reason) = ArmorStore.evaluateDomain(domain)
+                val (domain, qType) = parseDnsQuestion(dnsQuery)
+                val decision = ArmorStore.evaluateDomain(domain)
 
                 if (domain.isNotBlank()) {
-                    ArmorStore.recordEvent(domain, shouldBlock, category, reason)
+                    ArmorStore.recordEvent(
+                        domain = domain,
+                        blocked = decision.blocked,
+                        category = decision.category,
+                        reason = decision.reason,
+                        dataTransferred = decision.dataTransferred,
+                        queryType = qType,
+                    )
                 }
 
-                if (shouldBlock) {
+                if (decision.blocked) {
                     val nxPayload = buildNxDomainResponse(dnsQuery)
                     val respPkt = wrapIpv4UdpResponse(reqPacket, ihl, nxPayload)
                     synchronized(writeLock) {
@@ -181,20 +188,39 @@ class ArmorVpnService : VpnService() {
         return null
     }
 
-    private fun parseDnsQuestionDomain(dns: ByteArray): String {
-        if (dns.size < 13) return ""
+    private fun parseDnsQuestion(dns: ByteArray): Pair<String, String> {
+        if (dns.size < 13) return "" to "DNS"
         val labels = mutableListOf<String>()
         var idx = 12
         var guard = 0
         while (idx < dns.size && guard++ < 64) {
             val len = dns[idx].toInt() and 0xFF
-            if (len == 0) break
-            if ((len and 0xC0) == 0xC0) break // compression pointer
+            if (len == 0) {
+                idx += 1
+                break
+            }
+            if ((len and 0xC0) == 0xC0) { // compression pointer
+                idx += 2
+                break
+            }
             if (idx + 1 + len > dns.size) break
             labels.add(String(dns, idx + 1, len, Charsets.US_ASCII))
             idx += 1 + len
         }
-        return labels.joinToString(".")
+        val qType = if (idx + 1 < dns.size) {
+            when (((dns[idx].toInt() and 0xFF) shl 8) or (dns[idx + 1].toInt() and 0xFF)) {
+                1 -> "A"
+                28 -> "AAAA"
+                65 -> "HTTPS"
+                16 -> "TXT"
+                5 -> "CNAME"
+                15 -> "MX"
+                else -> "DNS"
+            }
+        } else {
+            "DNS"
+        }
+        return labels.joinToString(".") to qType
     }
 
     private fun buildNxDomainResponse(query: ByteArray): ByteArray {

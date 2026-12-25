@@ -7,6 +7,8 @@ data class DnsTrafficEvent(
     val blocked: Boolean,
     val category: String,
     val reason: String,
+    val queryType: String = "A",
+    val dataTransferred: String = "",
 )
 
 data class LinkScanResult(
@@ -16,6 +18,23 @@ data class LinkScanResult(
     val riskScore: Int,
     val verdict: String, // SAFE | SUSPICIOUS | DANGEROUS
     val findings: List<String>,
+    val scannedAtMs: Long = System.currentTimeMillis(),
+)
+
+data class PermissionExposure(
+    val permission: String,
+    val label: String,
+    val granted: Boolean,
+    val weight: Int,
+    val whyRisky: String,
+    val dataSentToServers: String,
+    val canRevokeInSettings: Boolean = true,
+)
+
+data class TrackerSdkInfo(
+    val name: String,
+    val serverDomains: List<String>,
+    val dataCollected: String,
 )
 
 data class AppRiskInfo(
@@ -27,6 +46,11 @@ data class AppRiskInfo(
     val riskScore: Int,
     val riskLevel: String, // HIGH | MEDIUM | SAFE
     val riskTags: List<String>,
+    val hasInternet: Boolean = true,
+    val whyHarmfulSummary: String = "",
+    val permissions: List<PermissionExposure> = emptyList(),
+    val trackers: List<TrackerSdkInfo> = emptyList(),
+    val fixSteps: List<String> = emptyList(),
 )
 
 data class AppAuditSummary(
@@ -35,4 +59,5 @@ data class AppAuditSummary(
     val mediumRiskCount: Int,
     val sideloadedCount: Int,
     val apps: List<AppRiskInfo>,
+    val scannedAtMs: Long = System.currentTimeMillis(),
 )

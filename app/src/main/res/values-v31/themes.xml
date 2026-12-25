@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GrowHazVerify" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#D8E2EB</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">#D8E2EB</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground_img</item>
+    </style>
+</resources>

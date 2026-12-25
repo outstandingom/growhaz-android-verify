@@ -43,11 +43,13 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           ASSET_NAME="growhaz-verify-armor-${TAG}.apk"
+          LATEST_NAME="growhaz-verify-armor-latest.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "${ASSET_NAME}"
+          cp app/build/outputs/apk/debug/app-debug.apk "${LATEST_NAME}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${ASSET_NAME}" --clobber
+            gh release upload "${TAG}" "${ASSET_NAME}" "${LATEST_NAME}" --clobber
           else
-            gh release create "${TAG}" "${ASSET_NAME}" \
+            gh release create "${TAG}" "${ASSET_NAME}" "${LATEST_NAME}" \
               --title "GrowHaz Verify & Mobile Armor ${TAG}" \
-              --notes "Automated cloud build for ${TAG}. Includes GrowHaz website Home & Profile views with native bottom nav bar, Mobile Armor (DNS Guard, Link Check, App Scan with data-transfer details, Remote Access & Message-Spy Trace, OTP/Google verification protection), and DB-first document verification."
+              --notes "Automated cloud build for ${TAG}. Includes GrowHaz native Overview, Profile & Reports, Mobile Armor (DNS Guard, Link Check, zero-lag icon-grid App Scan with data-transfer details, Remote Access & Message-Spy Trace, OTP/Google verification protection), and DB-first document verification."
           fi

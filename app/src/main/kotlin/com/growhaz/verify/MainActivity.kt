@@ -24,8 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DocumentScanner
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
@@ -65,10 +65,10 @@ import com.growhaz.verify.data.SupabaseService
 import com.growhaz.verify.ui.screens.ArmorScreen
 import com.growhaz.verify.ui.screens.AuthScreen
 import com.growhaz.verify.ui.screens.IssueScreen
+import com.growhaz.verify.ui.screens.OverviewScreen
+import com.growhaz.verify.ui.screens.ProfileScreen
 import com.growhaz.verify.ui.screens.SplashScreen
 import com.growhaz.verify.ui.screens.VerifyScreen
-import com.growhaz.verify.ui.screens.WebPortalController
-import com.growhaz.verify.ui.screens.WebPortalScreen
 import com.growhaz.verify.ui.theme.GhMuted
 import com.growhaz.verify.ui.theme.GhNavy
 import com.growhaz.verify.ui.theme.GhPink
@@ -76,11 +76,8 @@ import com.growhaz.verify.ui.theme.GhRed
 import com.growhaz.verify.ui.theme.GhRedBg
 import com.growhaz.verify.ui.theme.GrowHazTheme
 
-private const val WEBSITE_HOME_URL = "https://www.growhaz.in/"
-private const val WEBSITE_PROFILE_URL = "https://www.growhaz.in/profile"
-
 private enum class AppTab(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Outlined.Home),
+    OVERVIEW("Overview", Icons.Outlined.Dashboard),
     ARMOR("Armor", Icons.Outlined.Shield),
     VERIFY("Verify", Icons.Outlined.DocumentScanner),
     ISSUE("Issue", Icons.AutoMirrored.Outlined.NoteAdd),
@@ -135,13 +132,11 @@ private fun GrowHazVerifyApp(
     var session by remember { mutableStateOf(settingsStore.loadSession()) }
     val settings = remember { settingsStore.loadSettings() }
     var currentTab by remember {
-        mutableStateOf(if (!sharedLink.isNullOrBlank()) AppTab.ARMOR else AppTab.HOME)
+        mutableStateOf(if (!sharedLink.isNullOrBlank()) AppTab.ARMOR else AppTab.OVERVIEW)
     }
+    var armorSubTab by remember { mutableIntStateOf(0) }
+    var armorSubTabSignal by remember { mutableIntStateOf(0) }
     var showAccountDialog by remember { mutableStateOf(false) }
-
-    val webController = remember { WebPortalController() }
-    var webTargetUrl by remember { mutableStateOf(WEBSITE_HOME_URL) }
-    var webNavTrigger by remember { mutableIntStateOf(0) }
 
     if (showSplash && sharedLink.isNullOrBlank()) {
         SplashScreen(onFinished = { showSplash = false })
@@ -149,7 +144,6 @@ private fun GrowHazVerifyApp(
     }
 
     val activeTab = if (!sharedLink.isNullOrBlank()) AppTab.ARMOR else currentTab
-    val isWebTab = activeTab == AppTab.HOME || activeTab == AppTab.PROFILE
 
     if (showAccountDialog) {
         AlertDialog(
@@ -168,7 +162,7 @@ private fun GrowHazVerifyApp(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (session != null) "Signed in as ${session?.email.orEmpty()}" else "Not signed in. Sign in to use Verify & Issue, or open Profile to sign in on the website.",
+                        text = if (session != null) "Signed in as ${session?.email.orEmpty()}" else "Not signed in. Mobile Armor works offline — sign in to view Profile reports, Verify & Issue.",
                         fontSize = 13.sp,
                         color = GhNavy,
                     )
@@ -194,14 +188,12 @@ private fun GrowHazVerifyApp(
                             onClick = {
                                 showAccountDialog = false
                                 currentTab = AppTab.PROFILE
-                                webTargetUrl = WEBSITE_PROFILE_URL
-                                webNavTrigger++
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = GhPink),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Open Website Profile", fontWeight = FontWeight.Bold)
+                            Text("Sign In / Profile", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -217,59 +209,62 @@ private fun GrowHazVerifyApp(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            if (!isWebTab) {
-                Surface(color = Color.White, shadowElevation = 1.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 8.dp, top = 42.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                painter = painterResource(id = R.drawable.growhaz_logo),
-                                contentDescription = "GrowHaz Logo",
-                                modifier = Modifier.size(28.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
+            Surface(color = Color.White, shadowElevation = 1.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 8.dp, top = 42.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(id = R.drawable.growhaz_logo),
+                            contentDescription = "GrowHaz Logo",
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = GhNavy, fontWeight = FontWeight.Black)) {
+                                    append("GROW")
+                                }
+                                withStyle(SpanStyle(color = GhPink, fontWeight = FontWeight.Black)) {
+                                    append("HAZ")
+                                }
+                                withStyle(SpanStyle(color = GhNavy, fontWeight = FontWeight.Bold)) {
+                                    append(if (activeTab == AppTab.ARMOR || activeTab == AppTab.OVERVIEW) " ARMOR" else " VERIFY")
+                                }
+                            },
+                            fontSize = 17.sp,
+                            letterSpacing = 0.7.sp,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .background(if (activeTab == AppTab.ARMOR || activeTab == AppTab.OVERVIEW) GhPink else GhNavy, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
                             Text(
-                                text = buildAnnotatedString {
-                                    withStyle(SpanStyle(color = GhNavy, fontWeight = FontWeight.Black)) {
-                                        append("GROW")
-                                    }
-                                    withStyle(SpanStyle(color = GhPink, fontWeight = FontWeight.Black)) {
-                                        append("HAZ")
-                                    }
-                                    withStyle(SpanStyle(color = GhNavy, fontWeight = FontWeight.Bold)) {
-                                        append(if (activeTab == AppTab.ARMOR) " ARMOR" else " VERIFY")
-                                    }
+                                text = when (activeTab) {
+                                    AppTab.OVERVIEW -> "Overview"
+                                    AppTab.ARMOR -> "Mobile Shield"
+                                    AppTab.PROFILE -> "My Reports"
+                                    else -> "DB-First"
                                 },
-                                fontSize = 17.sp,
-                                letterSpacing = 0.7.sp,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .background(if (activeTab == AppTab.ARMOR) GhPink else GhNavy, RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = if (activeTab == AppTab.ARMOR) "Mobile Shield" else "DB-First",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            IconButton(onClick = { showAccountDialog = true }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AccountCircle,
-                                    contentDescription = "Account",
-                                    tint = GhNavy,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
+                        IconButton(onClick = { showAccountDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.AccountCircle,
+                                contentDescription = "Account",
+                                tint = GhNavy,
+                                modifier = Modifier.size(24.dp),
+                            )
                         }
                     }
                 }
@@ -282,20 +277,7 @@ private fun GrowHazVerifyApp(
                     NavigationBarItem(
                         selected = selected,
                         alwaysShowLabel = true,
-                        onClick = {
-                            currentTab = tab
-                            when (tab) {
-                                AppTab.HOME -> {
-                                    webTargetUrl = WEBSITE_HOME_URL
-                                    webNavTrigger++
-                                }
-                                AppTab.PROFILE -> {
-                                    webTargetUrl = WEBSITE_PROFILE_URL
-                                    webNavTrigger++
-                                }
-                                else -> Unit
-                            }
-                        },
+                        onClick = { currentTab = tab },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = {
                             Text(
@@ -320,15 +302,21 @@ private fun GrowHazVerifyApp(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (activeTab) {
-                AppTab.HOME, AppTab.PROFILE -> WebPortalScreen(
-                    targetUrl = webTargetUrl,
-                    navTrigger = webNavTrigger,
-                    session = session,
-                    controller = webController,
+                AppTab.OVERVIEW -> OverviewScreen(
+                    onOpenArmorSubTab = { sub ->
+                        armorSubTab = sub
+                        armorSubTabSignal++
+                        currentTab = AppTab.ARMOR
+                    },
+                    onOpenVerify = { currentTab = AppTab.VERIFY },
+                    onOpenIssue = { currentTab = AppTab.ISSUE },
+                    onOpenProfile = { currentTab = AppTab.PROFILE },
                 )
                 AppTab.ARMOR -> ArmorScreen(
                     sharedLinkInput = sharedLink,
                     onSharedLinkConsumed = onSharedLinkConsumed,
+                    initialSubTab = armorSubTab,
+                    subTabSignal = armorSubTabSignal,
                 )
                 AppTab.VERIFY -> {
                     if (session == null) {
@@ -350,6 +338,23 @@ private fun GrowHazVerifyApp(
                         )
                     } else {
                         IssueScreen(settings = settings, supabase = supabase)
+                    }
+                }
+                AppTab.PROFILE -> {
+                    if (session == null) {
+                        AuthScreen(
+                            supabase = supabase,
+                            onAuthenticated = { session = it },
+                            onOpenArmorOffline = { currentTab = AppTab.ARMOR },
+                        )
+                    } else {
+                        ProfileScreen(
+                            supabase = supabase,
+                            onSignOut = {
+                                settingsStore.clearSession()
+                                session = null
+                            },
+                        )
                     }
                 }
             }

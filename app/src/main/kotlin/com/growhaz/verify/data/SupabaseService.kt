@@ -283,6 +283,128 @@ class SupabaseService(private val settingsStore: SettingsStore) {
         docs to logs
     }
 
+    suspend fun fetchProfileBundle(): ProfileBundle = withContext(Dispatchers.IO) {
+        val session = settingsStore.loadSession() ?: throw IllegalStateException("Please sign in first.")
+        val profArr = runCatching {
+            restSelectArray(
+                session.accessToken,
+                "profiles?user_id=eq.${session.userId}&select=id,user_id,full_name,phone&limit=1"
+            )
+        }.getOrDefault(emptyList())
+        val pObj = profArr.firstOrNull()
+        val profileInfo = UserProfileInfo(
+            id = pObj?.optString("id").orEmpty(),
+            userId = session.userId,
+            fullName = pObj?.optString("full_name")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: session.email.substringBefore("@").ifBlank { "GrowHaz User" },
+            email = session.email,
+            phone = pObj?.optString("phone")?.takeIf { it.isNotBlank() && it != "null" }.orEmpty(),
+        )
+
+        val reportsArr = runCatching {
+            restSelectArray(
+                session.accessToken,
+                "security_reports?select=id,website_url,scan_type,risk_level,vulnerabilities_found,scanned_at,report_status,report_url,report_data&order=scanned_at.desc&limit=30"
+            )
+        }.getOrDefault(emptyList())
+        val reports = reportsArr.map { j ->
+            val reportData = j.optJSONObject("report_data")
+            val findings = extractReportFindings(reportData)
+            SecurityReportItem(
+                id = j.optString("id"),
+                websiteUrl = j.optString("website_url", "—"),
+                scanType = j.optString("scan_type", "Security Scan"),
+                riskLevel = j.optString("risk_level", "unknown"),
+                vulnerabilitiesFound = j.optInt("vulnerabilities_found", 0),
+                scannedAt = j.optString("scanned_at", ""),
+                reportStatus = j.optString("report_status", "ready"),
+                reportUrl = j.optString("report_url").takeIf { it.isNotBlank() && it != "null" },
+                summaryFindings = findings,
+            )
+        }
+
+        val purchasesArr = runCatching {
+            restSelectArray(
+                session.accessToken,
+                "purchases?select=id,service_name,service_type,price,status,purchased_at&order=purchased_at.desc&limit=25"
+            )
+        }.getOrDefault(emptyList())
+        val purchases = purchasesArr.map { j ->
+            PurchaseItem(
+                id = j.optString("id"),
+                serviceName = j.optString("service_name", "GrowHaz Service"),
+                serviceType = j.optString("service_type", "service"),
+                price = j.optDouble("price", 0.0),
+                status = j.optString("status", "active"),
+                purchasedAt = j.optString("purchased_at", ""),
+            )
+        }
+
+        val (docs, logs) = fetchHistory()
+        ProfileBundle(
+            profile = profileInfo,
+            reports = reports,
+            documents = docs,
+            logs = logs,
+            purchases = purchases,
+        )
+    }
+
+    suspend fun updateProfile(profileId: String, fullName: String, phone: String): Boolean = withContext(Dispatchers.IO) {
+        val session = settingsStore.loadSession() ?: return@withContext false
+        if (profileId.isBlank()) return@withContext false
+        val body = JSONObject()
+            .put("full_name", fullName.trim())
+            .put("phone", if (phone.isBlank()) JSONObject.NULL else phone.trim())
+        val req = Request.Builder()
+            .url("${baseUrl()}/rest/v1/profiles?id=eq.$profileId")
+            .addHeader("apikey", anonKey())
+            .addHeader("Authorization", "Bearer ${session.accessToken}")
+            .addHeader("Content-Type", "application/json")
+            .patch(body.toString().toRequestBody(jsonType))
+            .build()
+        client.newCall(req).execute().use { resp -> resp.isSuccessful }
+    }
+
+    private fun extractReportFindings(data: JSONObject?): List<String> {
+        if (data == null) return emptyList()
+        val out = mutableListOf<String>()
+
+        data.optString("summary").takeIf { it.isNotBlank() && it != "null" }?.let {
+            out.add(it.take(260))
+        }
+
+        fun collectArray(arr: JSONArray?) {
+            if (arr == null) return
+            for (i in 0 until arr.length()) {
+                if (out.size >= 15) return
+                val item = arr.opt(i)
+                when (item) {
+                    is String -> if (item.isNotBlank()) out.add(item.take(220))
+                    is JSONObject -> {
+                        val sev = item.optString("severity").ifBlank { item.optString("risk") }
+                        val title = item.optString("title")
+                            .ifBlank { item.optString("name") }
+                            .ifBlank { item.optString("type") }
+                            .ifBlank { item.optString("description") }
+                        if (title.isNotBlank()) {
+                            val prefix = if (sev.isNotBlank() && sev != "null") "[${sev.uppercase()}] " else ""
+                            out.add("$prefix${title.take(200)}")
+                        }
+                    }
+                }
+            }
+        }
+
+        collectArray(data.optJSONArray("vulnerabilities"))
+        collectArray(data.optJSONArray("findings"))
+        data.optJSONObject("v5_raw_report")?.let { raw ->
+            collectArray(raw.optJSONArray("findings"))
+            collectArray(raw.optJSONArray("vulnerabilities"))
+        }
+        return out.distinct().take(15)
+    }
+
     private fun callEdgeFunction(accessToken: String, payload: JSONObject): JSONObject? {
         return try {
             val req = Request.Builder()

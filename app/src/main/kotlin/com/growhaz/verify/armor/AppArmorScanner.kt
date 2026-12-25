@@ -245,16 +245,26 @@ object AppArmorScanner {
         ),
     )
 
-    suspend fun scanInstalledApps(context: Context): AppAuditSummary = withContext(Dispatchers.IO) {
+    suspend fun scanInstalledApps(
+        context: Context,
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+    ): AppAuditSummary = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val selfPkg = context.packageName
-        val apps = runCatching { pm.getInstalledApplications(0) }.getOrDefault(emptyList())
+        val userApps = runCatching { pm.getInstalledApplications(0) }
+            .getOrDefault(emptyList())
+            .filter { appInfo ->
+                val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                !isSystem && appInfo.packageName != selfPkg
+            }
+        val total = userApps.size
         val results = mutableListOf<AppRiskInfo>()
 
-        for (appInfo in apps) {
-            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            if (isSystem || appInfo.packageName == selfPkg) continue
+        userApps.forEachIndexed { idx, appInfo ->
             analyzePackage(context, pm, appInfo)?.let { results.add(it) }
+            if ((idx + 1) % 4 == 0 || idx + 1 == total) {
+                onProgress(idx + 1, total)
+            }
         }
 
         val sorted = results.sortedWith(

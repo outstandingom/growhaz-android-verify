@@ -88,3 +88,41 @@ data class HistoryLog(
     val status: String,
     val verificationScore: Double,
 )
+
+data class UserProfileInfo(
+    val id: String,
+    val userId: String,
+    val fullName: String,
+    val email: String,
+    val phone: String,
+)
+
+data class SecurityReportItem(
+    val id: String,
+    val websiteUrl: String,
+    val scanType: String,
+    val riskLevel: String,
+    val vulnerabilitiesFound: Int,
+    val scannedAt: String,
+    val reportStatus: String,
+    val reportUrl: String?,
+    val summaryFindings: List<String>,
+)
+
+data class PurchaseItem(
+    val id: String,
+    val serviceName: String,
+    val serviceType: String,
+    val price: Double,
+    val status: String,
+    val purchasedAt: String,
+)
+
+data class ProfileBundle(
+    val profile: UserProfileInfo,
+    val reports: List<SecurityReportItem>,
+    val documents: List<HistoryDoc>,
+    val logs: List<HistoryLog>,
+    val purchases: List<PurchaseItem>,
+)
+

@@ -29,18 +29,39 @@ class ArmorVpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.growhaz.verify.armor.START"
         const val ACTION_STOP = "com.growhaz.verify.armor.STOP"
+        const val ACTION_RELOAD = "com.growhaz.verify.armor.RELOAD"
         private const val CHANNEL_ID = "growhaz_armor"
         private const val NOTIF_ID = 7001
         private const val VPN_ADDR = "10.111.222.1"
         private const val VPN_DNS = "10.111.222.2"
-        private const val UPSTREAM_PRIMARY = "1.1.1.1"
-        private const val UPSTREAM_FALLBACK = "8.8.8.8"
+        private val UPSTREAM_SERVERS = listOf("8.8.8.8", "1.1.1.1", "9.9.9.9")
+
+        private val ESSENTIAL_BYPASS_PACKAGES = listOf(
+            "com.google.android.gms",             // Google Play Services (FCM push, Google 2FA, OTP Retriever)
+            "com.google.android.gsf",             // Google Services Framework
+            "com.google.android.apps.messaging",  // Google Messages (SMS & RCS OTPs)
+            "com.google.android.ims",             // Carrier Services (RCS & SMS)
+            "com.android.mms",
+            "com.android.messaging",
+            "com.samsung.android.messaging",
+            "com.oneplus.mms",
+            "com.miui.mms",
+            "com.vivo.message",
+            "com.coloros.mms",
+            "com.android.phone",
+            "com.android.providers.telephony",
+            "com.android.server.telecom",
+            "com.google.android.dialer",
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "org.telegram.messenger",
+        )
     }
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private val running = AtomicBoolean(false)
     private var loopThread: Thread? = null
-    private val dnsPool = Executors.newFixedThreadPool(4)
+    private val dnsPool = Executors.newFixedThreadPool(16)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ArmorStore.init(applicationContext)
@@ -49,6 +70,13 @@ class ArmorVpnService : VpnService() {
                 stopGuard()
                 stopSelf()
                 START_NOT_STICKY
+            }
+            ACTION_RELOAD -> {
+                if (running.get()) {
+                    stopGuard()
+                    startGuard()
+                }
+                START_STICKY
             }
             else -> {
                 startGuard()
@@ -69,8 +97,17 @@ class ArmorVpnService : VpnService() {
                 .addDnsServer(VPN_DNS)
                 .addRoute(VPN_DNS, 32)
                 .setMtu(1500)
+                .allowBypass()
                 .apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        setMetered(false)
+                    }
                     runCatching { addDisallowedApplication(packageName) }
+                    if (ArmorStore.protectEssential.value) {
+                        ESSENTIAL_BYPASS_PACKAGES.forEach { pkg ->
+                            runCatching { addDisallowedApplication(pkg) }
+                        }
+                    }
                 }
                 .establish()
         }.getOrNull()
@@ -162,15 +199,14 @@ class ArmorVpnService : VpnService() {
     }
 
     private fun forwardDnsUpstream(dnsQuery: ByteArray): ByteArray? {
-        val servers = listOf(UPSTREAM_PRIMARY, UPSTREAM_FALLBACK)
-        for (ip in servers) {
+        for (ip in UPSTREAM_SERVERS) {
             val socket = DatagramSocket()
             try {
                 if (!protect(socket)) {
                     socket.close()
                     continue
                 }
-                socket.soTimeout = 3000
+                socket.soTimeout = 1500
                 val addr = InetAddress.getByName(ip)
                 val outPkt = DatagramPacket(dnsQuery, dnsQuery.size, addr, 53)
                 socket.send(outPkt)

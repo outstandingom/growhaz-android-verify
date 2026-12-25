@@ -120,6 +120,7 @@ fun ArmorScreen(
 
     val vpnRunning by ArmorStore.vpnRunning.collectAsState()
     val blockTrackers by ArmorStore.blockTrackers.collectAsState()
+    val protectEssential by ArmorStore.protectEssential.collectAsState()
     val blockedDomains by ArmorStore.blockedDomains.collectAsState()
     val allowedDomains by ArmorStore.allowedDomains.collectAsState()
     val trafficLogs by ArmorStore.trafficLogs.collectAsState()
@@ -331,6 +332,30 @@ fun ArmorScreen(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
+                            Text("Protect OTP, Messages & Google Verification", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GhNavy)
+                            Text("Bypasses SMS/RCS, WhatsApp, Play Services & Google auth so OTPs and incoming messages are never blocked or delayed.", fontSize = 11.sp, color = GhMuted)
+                        }
+                        Switch(
+                            checked = protectEssential,
+                            onCheckedChange = { enabled ->
+                                ArmorStore.setProtectEssential(enabled)
+                                if (vpnRunning) {
+                                    val reloadIntent = Intent(context, ArmorVpnService::class.java).setAction(ArmorVpnService.ACTION_RELOAD)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        context.startForegroundService(reloadIntent)
+                                    } else {
+                                        context.startService(reloadIntent)
+                                    }
+                                }
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = GhEmerald),
+                        )
+                    }
+
+                    HorizontalDivider(color = GhBorder)
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
                             Text("Block Ad & Telemetry Trackers", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GhNavy)
                             Text("Stops known tracking SDKs. You can still allow any domain below.", fontSize = 11.sp, color = GhMuted)
                         }
@@ -421,8 +446,8 @@ fun ArmorScreen(
                 }
             }
 
-            // Reference rule sets so Compose recomposes immediately when user toggles Allow/Block
-            val filteredLogs = remember(trafficLogs, trafficFilter, blockedDomains, allowedDomains, blockTrackers) {
+            // Reference rule sets so Compose recomposes immediately when user toggles Allow/Block or Essential protection
+            val filteredLogs = remember(trafficLogs, trafficFilter, blockedDomains, allowedDomains, blockTrackers, protectEssential) {
                 trafficLogs.filter { ev ->
                     val blockedNow = ArmorStore.isDomainCurrentlyBlocked(ev.domain)
                     when (trafficFilter) {

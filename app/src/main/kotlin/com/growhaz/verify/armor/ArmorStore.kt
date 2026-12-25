@@ -27,6 +27,7 @@ object ArmorStore {
     private const val KEY_BLOCKED = "custom_blocked_domains"
     private const val KEY_ALLOWED = "custom_allowed_domains"
     private const val KEY_BLOCK_TRACKERS = "block_trackers"
+    private const val KEY_PROTECT_ESSENTIAL = "protect_essential_services"
     private const val KEY_APP_AUDIT = "saved_app_audit_json"
     private const val KEY_LINK_HISTORY = "saved_link_history_json"
     private const val KEY_TRAFFIC_LOGS = "saved_traffic_logs_json"
@@ -44,6 +45,9 @@ object ArmorStore {
 
     private val _blockTrackers = MutableStateFlow(true)
     val blockTrackers: StateFlow<Boolean> = _blockTrackers.asStateFlow()
+
+    private val _protectEssential = MutableStateFlow(true)
+    val protectEssential: StateFlow<Boolean> = _protectEssential.asStateFlow()
 
     private val _blockedDomains = MutableStateFlow<Set<String>>(emptySet())
     val blockedDomains: StateFlow<Set<String>> = _blockedDomains.asStateFlow()
@@ -83,6 +87,44 @@ object ArmorStore {
         "crypto", "login", "verify", "secure", "update",
     )
 
+    private val ESSENTIAL_SAFE_DOMAINS = setOf(
+        // Google Verification, 2FA, Sign-In, Play Services, FCM Push & RCS
+        "google.com",
+        "googleapis.com",
+        "gstatic.com",
+        "android.com",
+        "pki.goog",
+        "gvt1.com",
+        "gvt2.com",
+        // Incoming Messaging & OTP Delivery
+        "whatsapp.net",
+        "whatsapp.com",
+        "wa.me",
+        "telegram.org",
+        "t.me",
+        "signal.org",
+        "truecaller.com",
+        // Carrier / IMS / SMS / RCS
+        "3gppnetwork.org",
+        "jio.com",
+        "airtel.in",
+        "myvi.in",
+        "bsnl.co.in",
+        // Indian Banking, UPI & Govt Verification
+        "npci.org.in",
+        "uidai.gov.in",
+        "onlinesbi.sbi",
+        "sbi.co.in",
+        "hdfcbank.com",
+        "icicibank.com",
+        "axisbank.com",
+        "kotak.com",
+        "paytm.com",
+        "phonepe.com",
+        "razorpay.com",
+        "digilocker.gov.in",
+    )
+
     private val TRACKER_DOMAINS = setOf(
         "doubleclick.net",
         "googlesyndication.com",
@@ -90,7 +132,6 @@ object ArmorStore {
         "google-analytics.com",
         "app-measurement.com",
         "analytics.facebook.com",
-        "graph.facebook.com",
         "ads.tiktok.com",
         "analytics.tiktok.com",
         "telemetry.sdk.inmobi.com",
@@ -124,6 +165,7 @@ object ArmorStore {
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
         _blockTrackers.value = p.getBoolean(KEY_BLOCK_TRACKERS, true)
+        _protectEssential.value = p.getBoolean(KEY_PROTECT_ESSENTIAL, true)
         _blockedDomains.value = p.getStringSet(KEY_BLOCKED, emptySet())
             ?.map { normalizeDomain(it) }
             ?.filter { it.isNotBlank() }
@@ -149,6 +191,11 @@ object ArmorStore {
     fun setBlockTrackers(enabled: Boolean) {
         _blockTrackers.value = enabled
         prefs?.edit()?.putBoolean(KEY_BLOCK_TRACKERS, enabled)?.apply()
+    }
+
+    fun setProtectEssential(enabled: Boolean) {
+        _protectEssential.value = enabled
+        prefs?.edit()?.putBoolean(KEY_PROTECT_ESSENTIAL, enabled)?.apply()
     }
 
     fun normalizeDomain(input: String): String =
@@ -295,7 +342,17 @@ object ArmorStore {
             )
         }
 
-        // 3) Built-in phishing / malware patterns
+        // 3) Essential OTP, incoming messaging, carrier & Google verification safelist
+        if (_protectEssential.value && ESSENTIAL_SAFE_DOMAINS.any { domainMatches(domain, it) }) {
+            return DomainDecision(
+                blocked = false,
+                category = "Protected Essential",
+                reason = "Protected for OTPs, incoming messages & Google verification",
+                dataTransferred = dataDesc,
+            )
+        }
+
+        // 4) Built-in phishing / malware patterns
         if (PHISHING_KEYWORDS.any { it in domain }) {
             return DomainDecision(
                 blocked = true,
